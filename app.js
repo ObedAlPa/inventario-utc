@@ -1255,7 +1255,7 @@ function modalBien(cveAula, cveBien) {
     mostrarModal(`
       <span class="cerrar-modal" data-accion="cerrar-modal">×</span>
       <h3>${esc(bien.nombre)}</h3>
-      ${fotoBienHTML(bien, 'foto-bien-grande') || '<div class="foto-bien-vacia">Sin foto registrada</div>'}
+      ${fotoBienHTML(bien, 'foto-bien-grande') || '<div class="foto-bien-vacia">Sin foto registrada. Usa el formulario de abajo para agregarla.</div>'}
       <svg id="barcode-bien"></svg>
       <div class="form-grid" style="margin-top:12px">
         <div class="campo"><span>Código de barras</span><b class="mono">${esc(bien.codigo_barras || '—')}</b></div>
@@ -1284,13 +1284,24 @@ function modalBien(cveAula, cveBien) {
             </select>
           </label>
           <label class="campo"><span>Costo</span><input type="number" step="0.01" id="bien-costo" value="${bien.costo_unitario || ''}"></label>
-          <label class="campo" style="grid-column:1/-1"><span>Foto del bien (toma una o elige de la galeria)</span><input id="bien-foto-editar" type="file" accept="image/*" capture="environment"></label>
         </div>
         <div class="acciones">
           <button class="btn btn-primario" type="submit">Guardar</button>
           <button class="btn" type="button" data-accion="cerrar-modal">Cerrar</button>
         </div>
       </form>` : '<div class="acciones"><button class="btn" type="button" data-accion="cerrar-modal">Cerrar</button></div>'}`);
+
+    if (S.usuario) {
+      const caja = document.getElementById('modal-caja');
+      caja.insertAdjacentHTML('beforeend', `
+        <form data-form="editar-foto" data-id="${bien.cve_bien}" class="form-foto-bien">
+          <h3>Foto del bien</h3>
+          <label class="campo"><span>Toma una foto o elige una imagen</span>
+            <input id="bien-foto-editar" type="file" accept="image/*" capture="environment" required>
+          </label>
+          <button class="btn btn-primario" type="submit">Guardar foto</button>
+        </form>`);
+    }
 
     pintarBarcode('barcode-bien', bien.codigo_barras || ('B' + bien.cve_bien), { height: 60, fontSize: 14 });
     return;
@@ -1387,6 +1398,26 @@ async function editarBien(e) {
   }
 }
 
+async function guardarFotoBien(e) {
+  e.preventDefault();
+  const id = e.target.dataset.id;
+  const bien = mapaDe('bienes', 'cve_bien')[id];
+  try {
+    const foto = await prepararFotoSeleccionada('bien-foto-editar', bien && (bien.codigo_barras || ('bien-' + id)));
+    if (!foto.fotoBlob) { toast('Selecciona o toma una foto primero', 'error'); return; }
+    const resultado = await escribir(Object.assign({
+      tabla: 'bienes', metodo: 'PATCH', filtro: 'cve_bien=eq.' + id, datos: {}
+    }, foto));
+    cerrarModal();
+    render();
+    toast(resultado.enCola
+      ? 'Foto guardada en el dispositivo; se subira al recuperar internet'
+      : 'Foto guardada', 'exito');
+  } catch (error) {
+    toast('No se pudo guardar la foto: ' + error.message, 'error');
+  }
+}
+
 /* ================= DELEGACION DE EVENTOS ================= */
 function buscarBienesPorTexto(q) {
   const info = aulaInfo(Number(S.arg));
@@ -1463,6 +1494,7 @@ async function delegarSubmit(e) {
   if (tipo === 'guardar-aula') return guardarAula(e);
   if (tipo === 'guardar-bien') return guardarBien(e);
   if (tipo === 'editar-bien') return editarBien(e);
+  if (tipo === 'editar-foto') return guardarFotoBien(e);
 }
 
 function delegarChange(e) {

@@ -1,5 +1,5 @@
 /* Service worker para la PWA Inventario UTC. */
-const CACHE = 'inventario-utc-v6';
+const CACHE = 'inventario-utc-v7';
 const FOTO_ORIGIN = 'https://cvgdhygbybgbzmrpfslh.supabase.co';
 const SHELL = [
   './', './index.html', './style.css', './jsbarcode.min.js', './supabase.js',
