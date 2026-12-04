@@ -125,6 +125,11 @@ h3.seccion { font-size: 15px; margin: 22px 0 8px; color: var(--texto2); text-tra
 
 /* Tablas */
 .tabla-cont { overflow-x: auto; background: var(--panel); border: 1px solid var(--borde); border-radius: 13px; }
+.bien-celda { display: flex; align-items: center; gap: 10px; min-width: 170px; }
+.foto-bien-mini { width: 52px; height: 52px; flex: 0 0 52px; object-fit: cover; border-radius: 8px; background: var(--panel2); }
+.foto-bien-grande { display: block; width: 100%; max-height: 270px; object-fit: contain; border-radius: 10px; background: var(--panel2); margin: 8px auto 14px; }
+.foto-bien-vacia { color: var(--texto2); text-align: center; padding: 20px; margin: 8px 0 14px; border: 1px dashed var(--borde); border-radius: 10px; }
+input[type="file"] { width: 100%; color: var(--texto2); }
 table.datos { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.datos th, table.datos td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--borde); }
 table.datos th { background: var(--panel2); color: var(--texto2); font-size: 12.5px; text-transform: uppercase; letter-spacing: .4px; position: sticky; top: 0; }

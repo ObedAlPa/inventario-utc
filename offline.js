@@ -183,6 +183,7 @@ async function escribir(op) {
   const enRed = navigator.onLine;
   if (enRed) {
     try {
+      if (op.fotoBlob) op.datos.foto_url = await sbSubirFoto(op.fotoBlob, op.fotoRuta);
       let fila = null;
       if (op.metodo === 'POST') fila = await sbInsert(op.tabla, op.datos);
       else if (op.metodo === 'PATCH') fila = await sbUpdate(op.tabla, op.filtro, op.datos);
@@ -193,6 +194,9 @@ async function escribir(op) {
       if (!e.red) throw e;          // error del servidor: no se encola
       // se cayo la red a mitad: cae a modo offline
     }
+  }
+  if (op.metodo === 'POST' && !op.clave_local) {
+    op.clave_local = 'TMP-' + Date.now() + '-' + Math.floor(Math.random() * 1000000);
   }
   await encolar(op);
   await aplicarLocal(op, null);
@@ -212,10 +216,19 @@ async function aplicarLocal(op, filaServidor) {
   const filas = reg.filas.slice();
 
   if (op.metodo === 'POST') {
+    if (filaServidor) {
+      for (let i = filas.length - 1; i >= 0; i--) {
+        const esTemporal = filas[i] && filas[i]._pendiente &&
+          ((op.clave_local && filas[i]._clave_temp === op.clave_local) ||
+           (!op.clave_local && filas[i].codigo_barras === op.datos.codigo_barras));
+        if (esTemporal) filas.splice(i, 1);
+      }
+    }
     const nueva = filaServidor || Object.assign({}, op.datos, {
       _pendiente: true,
-      _clave_temp: 'TMP-' + Date.now() + '-' + Math.floor(Math.random() * 1000)
+      _clave_temp: op.clave_local || ('TMP-' + Date.now() + '-' + Math.floor(Math.random() * 1000))
     });
+    if (!filaServidor && op.fotoPreview) nueva._foto_local = op.fotoPreview;
     if (!filaServidor && op.datos && op.datos.cve_bien === undefined && op.tabla === 'auditoria_detalle') {
       /* se resuelve al sincronizar */
     }
@@ -226,6 +239,7 @@ async function aplicarLocal(op, filaServidor) {
     for (let i = 0; i < filas.length; i++) {
       if (String(filas[i][campo]) === String(valor)) {
         filas[i] = Object.assign({}, filas[i], op.datos, filaServidor ? {} : { _pendiente: true });
+        if (!filaServidor && op.fotoPreview) filas[i]._foto_local = op.fotoPreview;
         if (filaServidor) filas[i] = Object.assign(filas[i], filaServidor);
       }
     }
@@ -264,6 +278,11 @@ async function sincronizar() {
     }
     let fila = null;
     try {
+      if (op.fotoBlob) {
+        datos.foto_url = await sbSubirFoto(op.fotoBlob, op.fotoRuta);
+        op.datos = Object.assign({}, op.datos, { foto_url: datos.foto_url });
+        await idbPoner('cola', op);
+      }
       if (op.metodo === 'POST' && (op.tabla === 'aula' || op.tabla === 'bienes')) {
         let reintentosCodigo = 0;
         for (;;) {
@@ -300,7 +319,7 @@ async function sincronizar() {
       mapa[op.clave_res] = fila[op.resultado];
       await metaGuardar('mapa_ids', mapa);
     }
-    if (op.metodo !== 'POST') await aplicarLocal(op, fila);
+    await aplicarLocal(op, fila);
     await idbBorrar('cola', op.id_local);
     tablasTocadas[op.tabla] = true;
     enviadas++;
