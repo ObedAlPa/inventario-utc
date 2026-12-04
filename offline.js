@@ -134,6 +134,46 @@ async function metaGuardar(clave, valor) {
   await idbPoner('meta', { clave: clave, valor: valor });
 }
 
+function esConflictoCodigoBarras(error, tabla) {
+  return (tabla === 'aula' || tabla === 'bienes') && error && error.status === 409 &&
+    String(error.message).includes('23505') && String(error.message).toLowerCase().includes('codigo_barras');
+}
+
+async function siguienteCodigoBarras(tabla, operaciones) {
+  const prefijo = tabla === 'aula' ? 'E3-A-' : 'E3-B-';
+  const ancho = tabla === 'aula' ? 3 : 4;
+  const filasServidor = await sbPaginado(tabla, 'codigo_barras');
+  const codigosServidor = (filasServidor || []).map((f) => f.codigo_barras).filter(Boolean);
+  const codigosPendientes = (operaciones || [])
+    .filter((op) => op.tabla === tabla && op.datos && op.datos.codigo_barras)
+    .map((op) => op.datos.codigo_barras);
+  const usados = new Set(codigosServidor.concat(codigosPendientes));
+  let max = 0;
+  for (const codigo of codigosServidor) {
+    const m = new RegExp('^' + prefijo + '(\\d+)$').exec(String(codigo));
+    if (m) max = Math.max(max, Number(m[1]));
+  }
+  let nuevo;
+  do { max++; nuevo = prefijo + String(max).padStart(ancho, '0'); }
+  while (usados.has(nuevo));
+  return nuevo;
+}
+
+async function actualizarCodigoPendiente(tabla, anterior, nuevo) {
+  const reg = await idbTraer('datos', tabla);
+  if (!reg) return;
+  const filas = reg.filas.map((fila) => {
+    if (fila && fila._pendiente && fila.codigo_barras === anterior) {
+      const codigo_qr = String(fila.codigo_qr || '').startsWith('QR-')
+        ? 'QR-' + nuevo : fila.codigo_qr;
+      return Object.assign({}, fila, { codigo_barras: nuevo, codigo_qr: codigo_qr });
+    }
+    return fila;
+  });
+  await guardarTabla(tabla, filas);
+  if (typeof S !== 'undefined' && S && S.datos) S.datos[tabla] = filas;
+}
+
 /*
   Escribe en Supabase. Si no hay red (o la red se cae), la
   operacion se encola y se aplica localmente para que el usuario
@@ -212,6 +252,7 @@ async function sincronizar() {
 
   const mapa = (await metaLeer('mapa_ids')) || {};
   const tablasTocadas = {};
+  const codigosAjustados = [];
   let enviadas = 0;
 
   for (const op of ops) {
@@ -223,7 +264,31 @@ async function sincronizar() {
     }
     let fila = null;
     try {
-      if (op.metodo === 'POST') fila = await sbInsert(op.tabla, datos);
+      if (op.metodo === 'POST' && (op.tabla === 'aula' || op.tabla === 'bienes')) {
+        let reintentosCodigo = 0;
+        for (;;) {
+          try {
+            fila = await sbInsert(op.tabla, datos);
+            break;
+          } catch (error) {
+            if (!esConflictoCodigoBarras(error, op.tabla) || reintentosCodigo >= 5) throw error;
+            const anterior = datos.codigo_barras;
+            const nuevo = await siguienteCodigoBarras(op.tabla, ops);
+            datos.codigo_barras = nuevo;
+            if (String(datos.codigo_qr || '').startsWith('QR-')) datos.codigo_qr = 'QR-' + nuevo;
+            op.datos = Object.assign({}, op.datos, {
+              codigo_barras: nuevo,
+              codigo_qr: datos.codigo_qr
+            });
+            // Persiste el código corregido antes de reintentar el envío.
+            await idbPoner('cola', op);
+            await actualizarCodigoPendiente(op.tabla, anterior, nuevo);
+            codigosAjustados.push({ tabla: op.tabla, codigo: nuevo });
+            reintentosCodigo++;
+          }
+        }
+      }
+      else if (op.metodo === 'POST') fila = await sbInsert(op.tabla, datos);
       else if (op.metodo === 'PATCH') fila = await sbUpdate(op.tabla, op.filtro, datos);
       else if (op.metodo === 'DELETE') await sbDelete(op.tabla, op.filtro);
     } catch (error) {
@@ -255,7 +320,7 @@ async function sincronizar() {
     }
   }
   await actualizarChipPendientes();
-  return { enviadas: enviadas, errorRefresco: errorRefresco };
+  return { enviadas: enviadas, errorRefresco: errorRefresco, codigosAjustados: codigosAjustados };
 }
 
 async function actualizarChipPendientes() {

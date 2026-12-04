@@ -199,7 +199,11 @@ async function intentarSincronizar(silencioso) {
       if (_syncReintento) clearTimeout(_syncReintento);
       _syncReintento = null;
       if (resultado.errorRefresco) {
-        toast('Las operaciones se guardaron en Supabase, pero fallo la actualizacion local: ' + resultado.errorRefresco, 'error');
+        const ajuste = resultado.codigosAjustados && resultado.codigosAjustados.length
+          ? ' Codigo actualizado: ' + resultado.codigosAjustados.map((x) => x.codigo).join(', ') + '.' : '';
+        toast('Las operaciones se guardaron en Supabase, pero fallo la actualizacion local: ' + resultado.errorRefresco + ajuste, 'error');
+      } else if (resultado.codigosAjustados && resultado.codigosAjustados.length) {
+        toast('Sincronizado. Codigo duplicado reemplazado por: ' + resultado.codigosAjustados.map((x) => x.codigo).join(', '), 'exito');
       } else if (!silencioso) {
         toast(resultado.enviadas + ' operacion(es) sincronizada(s) con Supabase', 'exito');
       }

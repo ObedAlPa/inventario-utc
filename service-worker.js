@@ -1,5 +1,5 @@
 /* Service worker para la PWA Inventario UTC. */
-const CACHE = 'inventario-utc-v4';
+const CACHE = 'inventario-utc-v5';
 const SHELL = [
   './', './index.html', './style.css', './jsbarcode.min.js', './supabase.js',
   './offline.js', './scanner.js', './labels.js', './app.js', './manifest.json',
