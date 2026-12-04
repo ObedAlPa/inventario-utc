@@ -103,7 +103,7 @@ async function refrescarServidor(tablas) {
   await Promise.all(lista.map(async (t) => {
     try {
       const filas = (t === 'articulos')
-        ? await sbPaginado('articulos', 'cve_articulo,clave,nombre,cve_familia')
+        ? await sbPaginado('articulos', 'cve_articulo,clave,nombre,cve_familia,foto,foto_mime')
         : await sbSelect(t + '?select=*&limit=5000');
       await guardarTabla(t, filas || []);
     } catch (e) {
@@ -174,6 +174,15 @@ async function actualizarCodigoPendiente(tabla, anterior, nuevo) {
   if (typeof S !== 'undefined' && S && S.datos) S.datos[tabla] = filas;
 }
 
+function fotoBlobDataURLOffline(blob) {
+  return new Promise((resolver, rechazar) => {
+    const lector = new FileReader();
+    lector.onload = () => resolver(lector.result);
+    lector.onerror = () => rechazar(new Error('No se pudo migrar la foto pendiente'));
+    lector.readAsDataURL(blob);
+  });
+}
+
 /*
   Escribe en Supabase. Si no hay red (o la red se cae), la
   operacion se encola y se aplica localmente para que el usuario
@@ -183,7 +192,6 @@ async function escribir(op) {
   const enRed = navigator.onLine;
   if (enRed) {
     try {
-      if (op.fotoBlob) op.datos.foto_url = await sbSubirFoto(op.fotoBlob, op.fotoRuta);
       let fila = null;
       if (op.metodo === 'POST') fila = await sbInsert(op.tabla, op.datos);
       else if (op.metodo === 'PATCH') fila = await sbUpdate(op.tabla, op.filtro, op.datos);
@@ -271,6 +279,25 @@ async function sincronizar() {
 
   for (const op of ops) {
     const datos = Object.assign({}, op.datos);
+    // Migra operaciones de la version anterior que guardaban la foto como Blob.
+    if (!datos.foto && op.fotoPreview) {
+      datos.foto = op.fotoPreview;
+      datos.foto_mime = 'image/jpeg';
+      if (op.tabla === 'bienes') datos.foto_actualizada_en = new Date().toISOString();
+      op.datos = Object.assign({}, op.datos, datos);
+      delete op.fotoBlob;
+      delete op.fotoPreview;
+      delete op.fotoRuta;
+      await idbPoner('cola', op);
+    } else if (!datos.foto && op.fotoBlob) {
+      datos.foto = await fotoBlobDataURLOffline(op.fotoBlob);
+      datos.foto_mime = 'image/jpeg';
+      if (op.tabla === 'bienes') datos.foto_actualizada_en = new Date().toISOString();
+      op.datos = Object.assign({}, op.datos, datos);
+      delete op.fotoBlob;
+      delete op.fotoRuta;
+      await idbPoner('cola', op);
+    }
     if (op.dep) {
       const id = mapa[op.dep.clave];
       if (id === undefined || id === null) continue; // no listo aun
@@ -278,11 +305,6 @@ async function sincronizar() {
     }
     let fila = null;
     try {
-      if (op.fotoBlob) {
-        datos.foto_url = await sbSubirFoto(op.fotoBlob, op.fotoRuta);
-        op.datos = Object.assign({}, op.datos, { foto_url: datos.foto_url });
-        await idbPoner('cola', op);
-      }
       if (op.metodo === 'POST' && (op.tabla === 'aula' || op.tabla === 'bienes')) {
         let reintentosCodigo = 0;
         for (;;) {

@@ -143,7 +143,7 @@ function pintarBarcode(idOEl, texto, opts) {
   } catch (e) { /* codigo invalido */ }
 }
 
-function fotoBienUrl(bien) { return bien && (bien._foto_local || bien.foto_url) || ''; }
+function fotoBienUrl(bien) { return bien && (bien._foto_local || bien.foto || bien.foto_url) || ''; }
 
 function fotoBienHTML(bien, clase) {
   const url = fotoBienUrl(bien);
@@ -159,7 +159,7 @@ function blobComoDataURL(blob) {
   });
 }
 
-async function prepararFotoSeleccionada(inputId, codigo) {
+async function prepararFotoSeleccionada(inputId) {
   const input = document.getElementById(inputId);
   const archivo = input && input.files && input.files[0];
   if (!archivo) return {};
@@ -168,7 +168,7 @@ async function prepararFotoSeleccionada(inputId, codigo) {
   let bitmap;
   try { bitmap = await createImageBitmap(archivo); }
   catch (_) { throw new Error('No se pudo leer la imagen. Prueba con JPG, PNG o WebP'); }
-  const maxLado = 1440;
+  const maxLado = 960;
   const escala = Math.min(1, maxLado / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(bitmap.width * escala));
@@ -178,14 +178,12 @@ async function prepararFotoSeleccionada(inputId, codigo) {
   contexto.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   if (bitmap.close) bitmap.close();
 
-  const fotoBlob = await new Promise((resolver) => canvas.toBlob(resolver, 'image/jpeg', 0.78));
+  const fotoBlob = await new Promise((resolver) => canvas.toBlob(resolver, 'image/jpeg', 0.68));
   if (!fotoBlob) throw new Error('No se pudo comprimir la foto');
-  if (fotoBlob.size > 5 * 1024 * 1024) throw new Error('La foto comprimida supera el limite de 5 MB');
-  const nombreSeguro = String(codigo || ('bien-' + Date.now())).replace(/[^a-zA-Z0-9_-]/g, '-');
+  if (fotoBlob.size > 2 * 1024 * 1024) throw new Error('La foto comprimida supera el limite de 2 MB');
   return {
-    fotoBlob: fotoBlob,
-    fotoPreview: await blobComoDataURL(fotoBlob),
-    fotoRuta: 'bienes/' + nombreSeguro + '.jpg'
+    foto: await blobComoDataURL(fotoBlob),
+    foto_mime: 'image/jpeg'
   };
 }
 
@@ -573,10 +571,12 @@ function tablaBienes(lista) {
     <tbody>
       ${lista.map((b) => {
         const art = mapaDe('articulos', 'cve_articulo')[b.cve_articulo];
+        const modelo = b.cve_modelo ? mapaDe('modelos', 'cve_modelo')[b.cve_modelo] : null;
         return `<tr>
-          <td><div class="bien-celda">${fotoBienHTML(b, 'foto-bien-mini')}<div><b>${esc(b.nombre)}</b>${b.no_serie ? `<br><span class="muted mono">${esc(b.no_serie)}</span>` : ''}</div></div></td>
+          <td><div class="bien-celda">${fotoBienHTML(b, 'foto-bien-mini') || fotoBienHTML(art, 'foto-bien-mini') || fotoBienHTML(modelo, 'foto-bien-mini')}<div><b>${esc(b.nombre)}</b>${b.no_serie ? `<br><span class="muted mono">${esc(b.no_serie)}</span>` : ''}</div></div></td>
           <td class="mono">${esc(b.codigo_barras || '—')}</td>
           <td class="muted">${esc(art ? art.nombre : '—')}</td>
+        ${modelo ? `<div class="campo"><span>Modelo</span><b>${esc(modelo.nombre_modelo || "")}</b>${fotoBienHTML(modelo, "foto-bien-mini")}</div>` : ""}
           <td>${badgeEstadoFisico(b.estado_fisico)}${b._pendiente ? ' <span class="estado est-pendiente">pendiente sync</span>' : ''}</td>
           <td>${badgeEstadoPrestamo(b.estado_prestamo)}</td>
           <td class="center"><button class="btn btn-mini" data-accion="bien-detalle" data-id="${b.cve_bien || ''}" data-temp="${b._clave_temp || ''}" type="button">Ver</button></td>
@@ -1252,14 +1252,16 @@ function modalBien(cveAula, cveBien) {
   if (bien) {
     const art = mapaDe('articulos', 'cve_articulo')[bien.cve_articulo];
     const aulaDel = aulaInfo(bien.cve_aula);
+    const modelo = bien.cve_modelo ? mapaDe('modelos', 'cve_modelo')[bien.cve_modelo] : null;
     mostrarModal(`
       <span class="cerrar-modal" data-accion="cerrar-modal">×</span>
       <h3>${esc(bien.nombre)}</h3>
-      ${fotoBienHTML(bien, 'foto-bien-grande') || '<div class="foto-bien-vacia">Sin foto registrada. Usa el formulario de abajo para agregarla.</div>'}
+      ${fotoBienUrl(bien) ? fotoBienHTML(bien, 'foto-bien-grande') : (art && fotoBienUrl(art) ? '<div class="muted">Foto del tipo de articulo</div>' + fotoBienHTML(art, 'foto-bien-grande') : '<div class="foto-bien-vacia">Sin foto registrada. Usa el formulario de abajo para agregarla.</div>')}
       <svg id="barcode-bien"></svg>
       <div class="form-grid" style="margin-top:12px">
         <div class="campo"><span>Código de barras</span><b class="mono">${esc(bien.codigo_barras || '—')}</b></div>
         <div class="campo"><span>Artículo</span><b>${esc(art ? art.nombre : '—')}</b></div>
+        ${modelo ? `<div class="campo"><span>Modelo</span><b>${esc(modelo.nombre_modelo || "")}</b>${fotoBienHTML(modelo, "foto-bien-mini")}</div>` : ""}
         <div class="campo"><span>Aula</span><b>${esc(aulaDel ? aulaDel.nombre : '—')}</b></div>
         <div class="campo"><span>Estado físico</span><b>${badgeEstadoFisico(bien.estado_fisico)}</b></div>
         <div class="campo"><span>Préstamo</span><b>${badgeEstadoPrestamo(bien.estado_prestamo)}</b></div>
@@ -1300,6 +1302,24 @@ function modalBien(cveAula, cveBien) {
             <input id="bien-foto-editar" type="file" accept="image/*" capture="environment" required>
           </label>
           <button class="btn btn-primario" type="submit">Guardar foto</button>
+        </form>`);
+      if (art) caja.insertAdjacentHTML('beforeend', `
+        <form data-form="foto-clasificacion" data-tabla="articulos" data-id="${art.cve_articulo}" class="form-foto-bien">
+          <h3>Foto del articulo: ${esc(art.nombre)}</h3>
+          ${fotoBienHTML(art, 'foto-bien-mini')}
+          <label class="campo"><span>Foto representativa del tipo de bien</span>
+            <input id="foto-articulo-${art.cve_articulo}" type="file" accept="image/*" capture="environment" required>
+          </label>
+          <button class="btn" type="submit">Guardar foto del articulo</button>
+        </form>`);
+      if (modelo) caja.insertAdjacentHTML('beforeend', `
+        <form data-form="foto-clasificacion" data-tabla="modelos" data-id="${modelo.cve_modelo}" class="form-foto-bien">
+          <h3>Foto del modelo: ${esc(modelo.nombre_modelo || '')}</h3>
+          ${fotoBienHTML(modelo, 'foto-bien-mini')}
+          <label class="campo"><span>Foto representativa del modelo (opcional)</span>
+            <input id="foto-modelo-${modelo.cve_modelo}" type="file" accept="image/*" capture="environment" required>
+          </label>
+          <button class="btn" type="submit">Guardar foto del modelo</button>
         </form>`);
     }
 
@@ -1356,17 +1376,19 @@ async function guardarBien(e) {
     }
     const cod = 'E3-B-' + String(max + 1).padStart(4, '0');
     const foto = await prepararFotoSeleccionada('bien-foto-alta', cod);
-    await escribir(Object.assign({
+    const datos = Object.assign({
+      nombre: nombre, codigo_barras: cod, codigo_qr: 'QR-' + cod,
+      no_serie: serie || null, descripcion: 'Alta desde la PWA',
+      costo_unitario: costo ? Number(costo) : null,
+      cve_articulo: art.cve_articulo, cve_aula: cveAula,
+      estado_fisico: estado, estado_prestamo: 'disponible', activo: true
+    }, foto);
+    if (foto.foto) datos.foto_actualizada_en = new Date().toISOString();
+    await escribir({
       tabla: 'bienes', metodo: 'POST',
-      datos: {
-        nombre: nombre, codigo_barras: cod, codigo_qr: 'QR-' + cod,
-        no_serie: serie || null, descripcion: 'Alta desde la PWA',
-        costo_unitario: costo ? Number(costo) : null,
-        cve_articulo: art.cve_articulo, cve_aula: cveAula,
-        estado_fisico: estado, estado_prestamo: 'disponible', activo: true
-      },
+      datos: datos,
       resultado: 'cve_bien', clave_res: 'ultimo_bien'
-    }, foto));
+    });
     // escribir() ya dejo el registro en la cache local
     cerrarModal();
     toast('Bien dado de alta con código ' + cod + (navigator.onLine ? '' : ' (pendiente de sincronizar)'), 'exito');
@@ -1379,7 +1401,6 @@ async function guardarBien(e) {
 async function editarBien(e) {
   e.preventDefault();
   const id = e.target.dataset.id;
-  const bien = mapaDe('bienes', 'cve_bien')[id];
   const datos = {
     nombre: document.getElementById('bien-nombre').value.trim(),
     estado_fisico: document.getElementById('bien-estado').value,
@@ -1387,8 +1408,7 @@ async function editarBien(e) {
     costo_unitario: document.getElementById('bien-costo').value ? Number(document.getElementById('bien-costo').value) : null
   };
   try {
-    const foto = await prepararFotoSeleccionada('bien-foto-editar', bien && (bien.codigo_barras || ('bien-' + id)));
-    await escribir(Object.assign({ tabla: 'bienes', metodo: 'PATCH', filtro: 'cve_bien=eq.' + id, datos: datos }, foto));
+    await escribir({ tabla: 'bienes', metodo: 'PATCH', filtro: 'cve_bien=eq.' + id, datos: datos });
     // escribir() ya dejo el cambio en la cache local
     cerrarModal();
     toast('Bien actualizado', 'exito');
@@ -1401,17 +1421,40 @@ async function editarBien(e) {
 async function guardarFotoBien(e) {
   e.preventDefault();
   const id = e.target.dataset.id;
-  const bien = mapaDe('bienes', 'cve_bien')[id];
   try {
-    const foto = await prepararFotoSeleccionada('bien-foto-editar', bien && (bien.codigo_barras || ('bien-' + id)));
-    if (!foto.fotoBlob) { toast('Selecciona o toma una foto primero', 'error'); return; }
-    const resultado = await escribir(Object.assign({
-      tabla: 'bienes', metodo: 'PATCH', filtro: 'cve_bien=eq.' + id, datos: {}
-    }, foto));
+    const foto = await prepararFotoSeleccionada('bien-foto-editar');
+    if (!foto.foto) { toast('Selecciona o toma una foto primero', 'error'); return; }
+    const datos = Object.assign({}, foto, { foto_actualizada_en: new Date().toISOString() });
+    const resultado = await escribir({
+      tabla: 'bienes', metodo: 'PATCH', filtro: 'cve_bien=eq.' + id, datos: datos
+    });
     cerrarModal();
     render();
     toast(resultado.enCola
       ? 'Foto guardada en el dispositivo; se subira al recuperar internet'
+      : 'Foto guardada', 'exito');
+  } catch (error) {
+    toast('No se pudo guardar la foto: ' + error.message, 'error');
+  }
+}
+
+async function guardarFotoClasificacion(e) {
+  e.preventDefault();
+  const tabla = e.target.dataset.tabla;
+  const id = e.target.dataset.id;
+  const input = e.target.querySelector('input[type="file"]');
+  try {
+    const foto = await prepararFotoSeleccionada(input.id);
+    if (!foto.foto) { toast('Selecciona o toma una foto primero', 'error'); return; }
+    const clave = tabla === 'articulos' ? 'cve_articulo' : 'cve_modelo';
+    const datos = tabla === 'articulos' ? foto : { foto: foto.foto };
+    const resultado = await escribir({
+      tabla: tabla, metodo: 'PATCH', filtro: clave + '=eq.' + id, datos: datos
+    });
+    cerrarModal();
+    render();
+    toast(resultado.enCola
+      ? 'Foto guardada en el dispositivo; se sincronizara al volver internet'
       : 'Foto guardada', 'exito');
   } catch (error) {
     toast('No se pudo guardar la foto: ' + error.message, 'error');
@@ -1495,6 +1538,7 @@ async function delegarSubmit(e) {
   if (tipo === 'guardar-bien') return guardarBien(e);
   if (tipo === 'editar-bien') return editarBien(e);
   if (tipo === 'editar-foto') return guardarFotoBien(e);
+  if (tipo === 'foto-clasificacion') return guardarFotoClasificacion(e);
 }
 
 function delegarChange(e) {

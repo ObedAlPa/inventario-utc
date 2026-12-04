@@ -1,6 +1,5 @@
 /* Service worker para la PWA Inventario UTC. */
-const CACHE = 'inventario-utc-v7';
-const FOTO_ORIGIN = 'https://cvgdhygbybgbzmrpfslh.supabase.co';
+const CACHE = 'inventario-utc-v8';
 const SHELL = [
   './', './index.html', './style.css', './jsbarcode.min.js', './supabase.js',
   './offline.js', './scanner.js', './labels.js', './app.js', './manifest.json',
@@ -34,24 +33,6 @@ self.addEventListener('fetch', (event) => {
   const request = event.request;
   const url = new URL(request.url);
   if (request.method !== 'GET') return;
-
-  // Conserva las fotos publicas que ya se abrieron para consultarlas offline.
-  if (url.origin === FOTO_ORIGIN && url.pathname.includes('/storage/v1/object/public/bienes-fotos/')) {
-    event.respondWith((async () => {
-      const cached = await caches.match(request);
-      if (cached) return cached;
-      try {
-        const response = await fetch(request);
-        if (response.ok || response.type === 'opaque') {
-          await (await caches.open(CACHE)).put(request, response.clone());
-        }
-        return response;
-      } catch (_) {
-        return new Response('', { status: 503, statusText: 'Foto no disponible sin conexion' });
-      }
-    })());
-    return;
-  }
 
   if (url.origin !== self.location.origin) return;
 
