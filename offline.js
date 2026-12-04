@@ -157,6 +157,11 @@ async function escribir(op) {
   await encolar(op);
   await aplicarLocal(op, null);
   await actualizarChipPendientes();
+  // navigator.onLine puede ser true aunque Supabase aún no responda.
+  // Reintenta la cola poco después de guardar la operación local.
+  if (navigator.onLine && typeof intentarSincronizar === 'function') {
+    setTimeout(() => intentarSincronizar(true), 1000);
+  }
   return { enCola: true, fila: null };
 }
 

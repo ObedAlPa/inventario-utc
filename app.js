@@ -158,21 +158,61 @@ function actualizarChip() {
 
 async function onOnline() {
   actualizarChip();
-  toast('Conexión recuperada: sincronizando…', 'exito');
-  let msg = 'Todo al día', tipo = 'exito';
-  try {
-    const r = await sincronizar();
-    if (r.enviadas) msg = r.enviadas + ' operación(es) sincronizada(s) con el servidor';
-  } catch (e) {
-    msg = 'Error al sincronizar: ' + e.message; tipo = 'error';
-  }
-  await actualizarDatos(true);
-  toast(msg, tipo);
+  await intentarSincronizar(true);
 }
 
 function onOffline() {
   actualizarChip();
   toast('Sin conexión: la app sigue funcionando con los datos en caché');
+}
+
+let _syncEnCurso = false;
+let _syncReintento = null;
+let _syncIntentos = 0;
+
+function errorTemporalDeRed(error) {
+  return !!(error && (error.red || !error.status || error.status === 408 ||
+    error.status === 429 || error.status >= 500));
+}
+
+function programarReintentoSync() {
+  if (_syncReintento) clearTimeout(_syncReintento);
+  const espera = Math.min(30000, 2000 * Math.pow(2, Math.min(_syncIntentos++, 4)));
+  _syncReintento = setTimeout(() => intentarSincronizar(true), espera);
+}
+
+async function intentarSincronizar(silencioso) {
+  if (_syncEnCurso || !navigator.onLine) return;
+  _syncEnCurso = true;
+  try {
+    const pendientes = await colaPendiente();
+    if (!pendientes.length) {
+      _syncIntentos = 0;
+      if (_syncReintento) clearTimeout(_syncReintento);
+      _syncReintento = null;
+      return;
+    }
+    const resultado = await sincronizar();
+    const restantes = await colaPendiente();
+    if (!restantes.length) {
+      _syncIntentos = 0;
+      if (_syncReintento) clearTimeout(_syncReintento);
+      _syncReintento = null;
+      if (!silencioso) toast(resultado.enviadas + ' operacion(es) sincronizada(s) con Supabase', 'exito');
+    } else if (navigator.onLine) {
+      programarReintentoSync();
+    }
+  } catch (error) {
+    if (errorTemporalDeRed(error) && navigator.onLine) {
+      programarReintentoSync();
+      if (!silencioso) toast('Supabase aun no responde. Reintentare el envio automaticamente.', 'error');
+    } else if (!silencioso) {
+      toast('Error al sincronizar: ' + error.message, 'error');
+    }
+  } finally {
+    _syncEnCurso = false;
+    actualizarChipPendientes();
+  }
 }
 
 /* ================= LOGIN ================= */
@@ -1349,16 +1389,9 @@ async function delegarClick(e) {
     case 'csv': exportarCSV(el.dataset.tipo); break;
 
     case 'sincronizar':
-      if (!navigator.onLine) { toast('Sin conexión: no se puede sincronizar', 'error'); break; }
-      toast('Sincronizando…');
-      try {
-        const r = await sincronizar();
-        await actualizarDatos(true);
-        toast(r.enviadas ? r.enviadas + ' operación(es) sincronizada(s)' : 'Todo estaba al día', 'exito');
-      } catch (err) {
-        await actualizarDatos(true);
-        toast('Error al sincronizar: ' + err.message, 'error');
-      }
+      if (!navigator.onLine) { toast('Sin conexion: la cola se enviara al volver la red', 'error'); break; }
+      toast('Sincronizando operaciones pendientes...');
+      await intentarSincronizar(false);
       break;
   }
 }
@@ -1449,5 +1482,5 @@ window.addEventListener('load', async () => {
   }
   await prepararApp();
   router();
-  sincronizar().catch(() => {});   // por si quedaron operaciones pendientes
+  intentarSincronizar(true);   // reintenta operaciones pendientes al abrir con red
 });
