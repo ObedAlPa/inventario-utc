@@ -242,6 +242,8 @@ function sanitizarDatos() {
 async function prepararApp() {
   $('#pantalla-login').classList.add('oculto');
   $('#app-principal').classList.remove('oculto');
+  // En Safari/Chrome móvil evita que el navegador descarte la caché local.
+  solicitarAlmacenamientoPersistente();
   $('#usuario-actual').innerHTML = '<b>' + esc(S.usuario.nombre) + '</b> · ' + esc(S.usuario.rol);
   actualizarChip();
 
@@ -1421,7 +1423,10 @@ function delegarInput(e) {
 /* ================= INICIO DE LA APP ================= */
 window.addEventListener('load', async () => {
   if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('service-worker.js').catch(() => {});
+    // La ruta relativa respeta instalaciones bajo subdirectorios (p. ej. GitHub Pages).
+    navigator.serviceWorker.register('./service-worker.js', { scope: './' }).catch((e) => {
+      console.warn('No se pudo registrar el service worker:', e);
+    });
   }
 
   $('#form-login').addEventListener('submit', hacerLogin);

@@ -24,6 +24,15 @@ const TODAS = TABLAS_CACHE.concat(VISTAS_CACHE);
 
 let _idb = null;
 
+/* Solicita al navegador conservar los datos de la app en móviles. */
+async function solicitarAlmacenamientoPersistente() {
+  if (!navigator.storage || !navigator.storage.persist) return false;
+  try {
+    if (navigator.storage.persisted && await navigator.storage.persisted()) return true;
+    return await navigator.storage.persist();
+  } catch (_) { return false; }
+}
+
 function idbAbrir() {
   if (_idb) return Promise.resolve(_idb);
   return new Promise((resolver, rechazar) => {

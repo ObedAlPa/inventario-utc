@@ -1,63 +1,73 @@
-/* ============================================================
-   Service Worker - Inventario UT Edificio 3
-   Estrategia:
-   - Shell de la app (html/css/js/iconos): CACHE PRIMERO
-     -> la app abre aunque no haya internet.
-   - Peticiones a Supabase: se dejan pasar tal cual (sin cachear
-     aqui); la cache de datos vive en IndexedDB y la maneja
-     offline.js (con cola de sincronizacion).
-   ============================================================ */
-const CACHE = 'inventario-utc-v1';
-
+/* Service worker para la PWA Inventario UTC. */
+const CACHE = 'inventario-utc-v2';
 const SHELL = [
-  './',
-  'index.html',
-  'style.css',
-  'jsbarcode.min.js',
-  'supabase.js',
-  'offline.js',
-  'scanner.js',
-  'labels.js',
-  'app.js',
-  'manifest.json',
-  'icon-192.png',
-  'icon-512.png'
+  './', './index.html', './style.css', './jsbarcode.min.js', './supabase.js',
+  './offline.js', './scanner.js', './labels.js', './app.js', './manifest.json',
+  './icon-192.png', './icon-512.png'
 ];
 
-self.addEventListener('install', (e) => {
-  e.waitUntil(
-    caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())
-  );
+self.addEventListener('install', (event) => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    // Un archivo opcional faltante no debe impedir instalar el worker.
+    await Promise.all(SHELL.map(async (path) => {
+      try {
+        const response = await fetch(new Request(path, { cache: 'reload' }));
+        if (response.ok) await cache.put(path, response);
+      } catch (_) { /* Se volverá a intentar cuando haya red. */ }
+    }));
+    await self.skipWaiting();
+  })());
 });
 
-self.addEventListener('activate', (e) => {
-  e.waitUntil(
-    caches.keys()
-      .then((claves) => Promise.all(claves.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim())
-  );
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter((key) => key.startsWith('inventario-utc-') && key !== CACHE)
+      .map((key) => caches.delete(key)));
+    await self.clients.claim();
+  })());
 });
 
-self.addEventListener('fetch', (e) => {
-  const url = new URL(e.request.url);
+self.addEventListener('fetch', (event) => {
+  const request = event.request;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin || request.method !== 'GET') return;
 
-  // API de Supabase: no tocar (la app decide con su cola offline)
-  if (url.origin !== self.location.origin) return;
-  if (e.request.method !== 'GET') return;
+  // Navegaciones: usa la página guardada cuando no hay conexión.
+  if (request.mode === 'navigate') {
+    event.respondWith((async () => {
+      try {
+        const response = await fetch(request);
+        if (response.ok) {
+          const cache = await caches.open(CACHE);
+          await cache.put('./index.html', response.clone());
+        }
+        return response;
+      } catch (_) {
+        return (await caches.match(request)) || (await caches.match('./index.html')) ||
+          new Response('La aplicación aún no está disponible sin conexión.', {
+            status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+          });
+      }
+    })());
+    return;
+  }
 
-  // Archivos de la app: cache primero, red para refrescar
-  e.respondWith(
-    caches.match(e.request).then((cacheado) => {
-      const red = fetch(e.request)
-        .then((res) => {
-          if (res && res.ok) {
-            const copia = res.clone();
-            caches.open(CACHE).then((c) => c.put(e.request, copia));
-          }
-          return res;
-        })
-        .catch(() => cacheado);
-      return cacheado || red;
-    })
-  );
+  // Archivos de la app: prioriza la copia local y actualízala en segundo plano.
+  event.respondWith((async () => {
+    const cached = await caches.match(request);
+    const refresh = fetch(request).then(async (response) => {
+      if (response.ok) await (await caches.open(CACHE)).put(request, response.clone());
+      return response;
+    });
+    if (cached) {
+      event.waitUntil(refresh.catch(() => {}));
+      return cached;
+    }
+    try { return await refresh; }
+    catch (_) {
+      return new Response('', { status: 503, statusText: 'Sin conexión' });
+    }
+  })());
 });
