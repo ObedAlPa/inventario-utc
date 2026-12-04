@@ -198,7 +198,11 @@ async function intentarSincronizar(silencioso) {
       _syncIntentos = 0;
       if (_syncReintento) clearTimeout(_syncReintento);
       _syncReintento = null;
-      if (!silencioso) toast(resultado.enviadas + ' operacion(es) sincronizada(s) con Supabase', 'exito');
+      if (resultado.errorRefresco) {
+        toast('Las operaciones se guardaron en Supabase, pero fallo la actualizacion local: ' + resultado.errorRefresco, 'error');
+      } else if (!silencioso) {
+        toast(resultado.enviadas + ' operacion(es) sincronizada(s) con Supabase', 'exito');
+      }
     } else if (navigator.onLine) {
       programarReintentoSync();
     }
@@ -206,8 +210,8 @@ async function intentarSincronizar(silencioso) {
     if (errorTemporalDeRed(error) && navigator.onLine) {
       programarReintentoSync();
       if (!silencioso) toast('Supabase aun no responde. Reintentare el envio automaticamente.', 'error');
-    } else if (!silencioso) {
-      toast('Error al sincronizar: ' + error.message, 'error');
+    } else {
+      toast('No se sincronizo; sigue pendiente: ' + error.message, 'error');
     }
   } finally {
     _syncEnCurso = false;

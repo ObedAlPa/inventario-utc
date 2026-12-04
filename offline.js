@@ -222,14 +222,20 @@ async function sincronizar() {
       datos[op.dep.campo] = id;
     }
     let fila = null;
-    if (op.metodo === 'POST') fila = await sbInsert(op.tabla, datos);
-    else if (op.metodo === 'PATCH') await sbUpdate(op.tabla, op.filtro, datos);
-    else if (op.metodo === 'DELETE') await sbDelete(op.tabla, op.filtro);
+    try {
+      if (op.metodo === 'POST') fila = await sbInsert(op.tabla, datos);
+      else if (op.metodo === 'PATCH') fila = await sbUpdate(op.tabla, op.filtro, datos);
+      else if (op.metodo === 'DELETE') await sbDelete(op.tabla, op.filtro);
+    } catch (error) {
+      error.message = 'Tabla ' + op.tabla + ' (' + op.metodo + '): ' + error.message;
+      throw error;
+    }
 
     if (op.resultado && fila) {
       mapa[op.clave_res] = fila[op.resultado];
       await metaGuardar('mapa_ids', mapa);
     }
+    if (op.metodo !== 'POST') await aplicarLocal(op, fila);
     await idbBorrar('cola', op.id_local);
     tablasTocadas[op.tabla] = true;
     enviadas++;
@@ -237,12 +243,19 @@ async function sincronizar() {
 
   // refresca desde el servidor lo que cambio (quita filas temporales)
   const tablas = Object.keys(tablasTocadas);
+  let errorRefresco = null;
   if (tablas.length) {
-    await refrescarServidor(tablas);
-    for (const t of tablas) delete tablasTocadas[t];
+    try {
+      await refrescarServidor(tablas);
+      for (const t of tablas) delete tablasTocadas[t];
+    } catch (error) {
+      // Las escrituras ya fueron aceptadas por Supabase y retiradas de la cola.
+      // No reportarlas como fallidas por un error al refrescar la lectura.
+      errorRefresco = error.message;
+    }
   }
   await actualizarChipPendientes();
-  return { enviadas: enviadas };
+  return { enviadas: enviadas, errorRefresco: errorRefresco };
 }
 
 async function actualizarChipPendientes() {
