@@ -1,0 +1,261 @@
+/* ============================================================
+   Capa OFFLINE - IndexedDB
+   ------------------------------------------------------------
+   1) datos  : cache de las tablas para que la app lea y escriba
+               aunque no haya internet.
+   2) cola    : operaciones hechas sin conexion que se envian
+               solas cuando vuelve la red (sincronizacion).
+   3) mapa_ids: recuerda los ids reales de filas creadas offline
+               (para poder adjuntar los registros hijas, p. ej.
+               los detalles de una auditoria creada sin red).
+   ============================================================ */
+const IDB_NOMBRE = 'inventario_utc';
+const IDB_VERSION = 1;
+
+/* Tablas que se cachean completas */
+const TABLAS_CACHE = [
+  'edificio', 'tipo_aula', 'aula', 'tipos_bien', 'familias_articulos',
+  'articulos', 'marcas', 'modelos', 'persona', 'usuarios', 'roles',
+  'motivo_de_movimiento', 'bienes', 'prestamos', 'auditorias',
+  'auditoria_detalle', 'bitacora_movimientos'
+];
+const VISTAS_CACHE = ['v_resumen_aula', 'v_conteo_por_aula', 'v_prestamos_vigentes'];
+const TODAS = TABLAS_CACHE.concat(VISTAS_CACHE);
+
+let _idb = null;
+
+function idbAbrir() {
+  if (_idb) return Promise.resolve(_idb);
+  return new Promise((resolver, rechazar) => {
+    const req = indexedDB.open(IDB_NOMBRE, IDB_VERSION);
+    req.onupgradeneeded = (e) => {
+      const bd = e.target.result;
+      if (!bd.objectStoreNames.contains('datos')) bd.createObjectStore('datos', { keyPath: 'tabla' });
+      if (!bd.objectStoreNames.contains('cola')) bd.createObjectStore('cola', { keyPath: 'id_local', autoIncrement: true });
+      if (!bd.objectStoreNames.contains('meta')) bd.createObjectStore('meta', { keyPath: 'clave' });
+    };
+    req.onsuccess = (e) => { _idb = e.target.result; resolver(_idb); };
+    req.onerror = (e) => rechazar(e.target.error);
+  });
+}
+
+async function idbPoner(store, valor) {
+  const bd = await idbAbrir();
+  return new Promise((resolver, rechazar) => {
+    const tx = bd.transaction(store, 'readwrite');
+    tx.objectStore(store).put(valor);
+    tx.oncomplete = () => resolver();
+    tx.onerror = (e) => rechazar(e.target.error);
+  });
+}
+
+async function idbTraer(store, clave) {
+  const bd = await idbAbrir();
+  return new Promise((resolver, rechazar) => {
+    const req = bd.transaction(store, 'readonly').objectStore(store).get(clave);
+    req.onsuccess = () => resolver(req.result);
+    req.onerror = (e) => rechazar(e.target.error);
+  });
+}
+
+async function idbTraerTodo(store) {
+  const bd = await idbAbrir();
+  return new Promise((resolver, rechazar) => {
+    const req = bd.transaction(store, 'readonly').objectStore(store).getAll();
+    req.onsuccess = () => resolver(req.result || []);
+    req.onerror = (e) => rechazar(e.target.error);
+  });
+}
+
+async function idbBorrar(store, clave) {
+  const bd = await idbAbrir();
+  return new Promise((resolver, rechazar) => {
+    const tx = bd.transaction(store, 'readwrite');
+    tx.objectStore(store).delete(clave);
+    tx.oncomplete = () => resolver();
+    tx.onerror = (e) => rechazar(e.target.error);
+  });
+}
+
+/* ---------------- cache de tablas ---------------- */
+async function guardarTabla(tabla, filas) {
+  await idbPoner('datos', { tabla: tabla, filas: filas, actualizado: new Date().toISOString() });
+}
+
+async function leerTabla(tabla) {
+  const reg = await idbTraer('datos', tabla);
+  return reg ? reg.filas : null;
+}
+
+/* Descarga TODAS las tablas desde Supabase y las guarda en cache */
+async function refrescarServidor(tablas) {
+  const lista = tablas || TODAS;
+  const errores = [];
+  await Promise.all(lista.map(async (t) => {
+    try {
+      const filas = (t === 'articulos')
+        ? await sbPaginado('articulos', 'cve_articulo,clave,nombre,cve_familia')
+        : await sbSelect(t + '?select=*&limit=5000');
+      await guardarTabla(t, filas || []);
+    } catch (e) {
+      errores.push(t + ': ' + e.message);
+    }
+  }));
+  if (errores.length) throw new Error('No se pudieron actualizar: ' + errores.join(' | '));
+}
+
+/* ---------------- cola de sincronizacion ---------------- */
+async function encolar(op) {
+  /* op: { tabla, metodo:'POST'|'PATCH'|'DELETE', filtro?, datos?,
+           dep?:{campo, clave}, resultado?, clave_res? } */
+  await idbPoner('cola', Object.assign({ fecha: new Date().toISOString() }, op));
+}
+
+async function colaPendiente() {
+  const ops = await idbTraerTodo('cola');
+  return ops;
+}
+
+async function metaLeer(clave) {
+  const reg = await idbTraer('meta', clave);
+  return reg ? reg.valor : null;
+}
+
+async function metaGuardar(clave, valor) {
+  await idbPoner('meta', { clave: clave, valor: valor });
+}
+
+/*
+  Escribe en Supabase. Si no hay red (o la red se cae), la
+  operacion se encola y se aplica localmente para que el usuario
+  siga viendo su dato. Al volver la red se envia solo.
+*/
+async function escribir(op) {
+  const enRed = navigator.onLine;
+  if (enRed) {
+    try {
+      let fila = null;
+      if (op.metodo === 'POST') fila = await sbInsert(op.tabla, op.datos);
+      else if (op.metodo === 'PATCH') fila = await sbUpdate(op.tabla, op.filtro, op.datos);
+      else if (op.metodo === 'DELETE') await sbDelete(op.tabla, op.filtro);
+      await aplicarLocal(op, fila);
+      return { enCola: false, fila: fila };
+    } catch (e) {
+      if (!e.red) throw e;          // error del servidor: no se encola
+      // se cayo la red a mitad: cae a modo offline
+    }
+  }
+  await encolar(op);
+  await aplicarLocal(op, null);
+  await actualizarChipPendientes();
+  return { enCola: true, fila: null };
+}
+
+/* Aplica la operacion en la cache local (optimista) */
+async function aplicarLocal(op, filaServidor) {
+  const reg = await idbTraer('datos', op.tabla);
+  if (!reg) return;
+  const filas = reg.filas.slice();
+
+  if (op.metodo === 'POST') {
+    const nueva = filaServidor || Object.assign({}, op.datos, {
+      _pendiente: true,
+      _clave_temp: 'TMP-' + Date.now() + '-' + Math.floor(Math.random() * 1000)
+    });
+    if (!filaServidor && op.datos && op.datos.cve_bien === undefined && op.tabla === 'auditoria_detalle') {
+      /* se resuelve al sincronizar */
+    }
+    filas.push(nueva);
+  } else if (op.metodo === 'PATCH') {
+    const campo = (op.filtro || '').split('=')[0];
+    const valor = decodeURIComponent(((op.filtro || '').split('eq.')[1] || ''));
+    for (let i = 0; i < filas.length; i++) {
+      if (String(filas[i][campo]) === String(valor)) {
+        filas[i] = Object.assign({}, filas[i], op.datos, filaServidor ? {} : { _pendiente: true });
+        if (filaServidor) filas[i] = Object.assign(filas[i], filaServidor);
+      }
+    }
+  } else if (op.metodo === 'DELETE') {
+    const campo = (op.filtro || '').split('=')[0];
+    const valor = decodeURIComponent(((op.filtro || '').split('eq.')[1] || ''));
+    for (let i = filas.length - 1; i >= 0; i--) {
+      if (String(filas[i][campo]) === String(valor)) filas.splice(i, 1);
+    }
+  }
+  await guardarTabla(op.tabla, filas);
+  // mantiene tambien la memoria de la app al dia (evita filas duplicadas)
+  if (typeof S !== 'undefined' && S && S.datos) S.datos[op.tabla] = filas;
+}
+
+/*
+  Envia la cola en orden. Si una operacion dependia de otra
+  (dep), usa el id real que devolvio el servidor.
+*/
+async function sincronizar() {
+  if (!navigator.onLine) return { enviadas: 0 };
+  const ops = await colaPendiente();
+  if (!ops.length) return { enviadas: 0 };
+
+  const mapa = (await metaLeer('mapa_ids')) || {};
+  const tablasTocadas = {};
+  let enviadas = 0;
+
+  for (const op of ops) {
+    const datos = Object.assign({}, op.datos);
+    if (op.dep) {
+      const id = mapa[op.dep.clave];
+      if (id === undefined || id === null) continue; // no listo aun
+      datos[op.dep.campo] = id;
+    }
+    let fila = null;
+    if (op.metodo === 'POST') fila = await sbInsert(op.tabla, datos);
+    else if (op.metodo === 'PATCH') await sbUpdate(op.tabla, op.filtro, datos);
+    else if (op.metodo === 'DELETE') await sbDelete(op.tabla, op.filtro);
+
+    if (op.resultado && fila) {
+      mapa[op.clave_res] = fila[op.resultado];
+      await metaGuardar('mapa_ids', mapa);
+    }
+    await idbBorrar('cola', op.id_local);
+    tablasTocadas[op.tabla] = true;
+    enviadas++;
+  }
+
+  // refresca desde el servidor lo que cambio (quita filas temporales)
+  const tablas = Object.keys(tablasTocadas);
+  if (tablas.length) {
+    await refrescarServidor(tablas);
+    for (const t of tablas) delete tablasTocadas[t];
+  }
+  await actualizarChipPendientes();
+  return { enviadas: enviadas };
+}
+
+async function actualizarChipPendientes() {
+  const chip = document.getElementById('chip-pendientes');
+  const btn = document.getElementById('btn-sync');
+  if (!chip) return;
+  const ops = await colaPendiente();
+  if (ops.length) {
+    chip.classList.remove('oculto');
+    chip.textContent = ops.length + ' pendiente' + (ops.length > 1 ? 's' : '');
+    if (btn) btn.classList.remove('oculto');
+  } else {
+    chip.classList.add('oculto');
+    if (btn) btn.classList.add('oculto');
+  }
+}
+
+/* ---------------- sesion ---------------- */
+function guardarSesion(usuario) {
+  localStorage.setItem('inv_sesion', JSON.stringify(usuario));
+}
+
+function leerSesion() {
+  try { return JSON.parse(localStorage.getItem('inv_sesion') || 'null'); }
+  catch (e) { return null; }
+}
+
+function cerrarSesion() {
+  localStorage.removeItem('inv_sesion');
+}

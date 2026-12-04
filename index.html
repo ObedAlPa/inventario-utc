@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#2563eb">
+  <title>Inventario UT de la Costa · Edificio 3</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" href="icon-192.png">
+</head>
+<body>
+
+  <!-- ================= LOGIN ================= -->
+  <section id="pantalla-login" class="pantalla-login">
+    <form id="form-login" class="tarjeta-login" autocomplete="on">
+      <div class="logo-login">&#128230;</div>
+      <h1>Inventario UT de la Costa</h1>
+      <p class="sub-login">Edificio 3 &middot; acceso con roles</p>
+
+      <label class="campo-login">
+        <span>Usuario o correo</span>
+        <input id="login-usuario" name="usuario" autocomplete="username" required placeholder="admin">
+      </label>
+      <label class="campo-login">
+        <span>Contrase&ntilde;a</span>
+        <input id="login-clave" name="clave" type="password" autocomplete="current-password" required placeholder="inventario2026">
+      </label>
+
+      <button type="submit" id="btn-entrar" class="btn btn-primario btn-block">Entrar</button>
+      <p id="login-error" class="login-error oculto"></p>
+      <p class="login-ayuda">Demo: <b>admin</b> &middot; <b>director</b> &middot; <b>profesor</b> &middot; <b>alumno</b><br>Clave: <b>inventario2026</b></p>
+    </form>
+  </section>
+
+  <!-- ================= APLICACION ================= -->
+  <div id="app-principal" class="oculto">
+    <header class="cabecera">
+      <div class="cabecera-titulo">
+        <h1>&#128230; Inventario UT &middot; Edificio 3</h1>
+      </div>
+      <div class="cabecera-der">
+        <span id="chip-conexion" class="chip chip-online">En l&iacute;nea</span>
+        <span id="chip-pendientes" class="chip chip-pend oculto">0 pendientes</span>
+        <button id="btn-sync" class="btn btn-mini oculto" data-accion="sincronizar" type="button">&#8635; Sincronizar</button>
+        <span id="usuario-actual" class="usuario-actual"></span>
+        <button id="btn-salir" class="btn btn-fantasma" type="button">Salir</button>
+      </div>
+    </header>
+
+    <nav id="nav-principal" class="nav-principal"></nav>
+
+    <main id="contenido" class="contenido"></main>
+  </div>
+
+  <!-- ================= UTILIDADES ================= -->
+  <div id="toast" class="toast oculto"></div>
+  <div id="modal" class="modal oculto">
+    <div class="modal-caja" id="modal-caja"></div>
+  </div>
+  <div id="zona-impresion"></div>
+  <style id="style-page"></style>
+
+  <script src="jsbarcode.min.js"></script>
+  <script src="supabase.js"></script>
+  <script src="offline.js"></script>
+  <script src="scanner.js"></script>
+  <script src="labels.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
